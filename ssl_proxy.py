@@ -14,12 +14,18 @@ from typing import Dict, Any, Optional
 from flask import Flask, request, jsonify, Response
 from authlib.oauth2 import OAuth2Error
 from authlib.oauth2.rfc6749 import grants
+from authlib.oauth2.rfc6749.grants import ClientCredentialsGrant
 from authlib.oauth2.rfc7591 import ClientRegistrationEndpoint
 from authlib.oauth2.rfc6749.models import ClientMixin, AuthorizationCodeMixin
 from authlib.integrations.flask_oauth2 import AuthorizationServer
 import requests
 import logging
 
+# Configure logging for better client identification
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
 # Simple in-memory storage (use a database in production)
@@ -102,7 +108,7 @@ class MyClientRegistrationEndpoint(ClientRegistrationEndpoint):
 
     def get_server_metadata(self):
         return {
-            "grant_types_supported": ["authorization_code"],
+            "grant_types_supported": ["authorization_code", "client_credentials"],
             "response_types_supported": ["code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"]
@@ -140,12 +146,16 @@ def delete_authorization_code(authorization_code):
 
 def save_token(token, request):
     token_key = token['access_token']
+    client = request.client
     tokens_db[token_key] = {
-        'client_id': request.client.client_id,
+        'client_id': client.client_id,
+        'client_name': client.client_name,
         'user_id': getattr(request, 'user_id', 'default_user'),
         'scope': token.get('scope', ''),
-        'expires_at': time.time() + token.get('expires_in', 3600)
+        'expires_at': time.time() + token.get('expires_in', 3600),
+        'issued_at': time.time()
     }
+    logger.info(f"TOKEN ISSUED: {client.client_name} | Client ID: {client.client_id[:8]}... | Token: {token_key[:8]}...")
 
 authorization.init_app(app, query_client=query_client, save_token=save_token)
 
@@ -164,6 +174,9 @@ class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
         return {'id': authorization_code.user_id}
 
 authorization.register_grant(AuthorizationCodeGrant)
+
+# Register Client Credentials Grant for Claude
+authorization.register_grant(ClientCredentialsGrant)
 
 # Register client registration endpoint
 client_registration = MyClientRegistrationEndpoint()
@@ -195,7 +208,7 @@ def oauth_authorization_server():
         "authorization_endpoint": request.host_url.rstrip('/') + "/oauth/authorize",
         "token_endpoint": request.host_url.rstrip('/') + "/token",
         "registration_endpoint": request.host_url.rstrip('/') + "/register",
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
         "response_types_supported": ["code"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"]
@@ -211,17 +224,40 @@ def oauth_protected_resource():
 # OAuth endpoints
 @app.route('/oauth/authorize', methods=['GET', 'POST'])
 def authorize():
+    logger.info(f"AUTHORIZATION REQUEST: Method: {request.method} | Args: {dict(request.args)} | Headers: {dict(request.headers)}")
+
     if request.method == 'GET':
         try:
+            # Log the authorization request details
+            client_id = request.args.get('client_id')
+            if client_id:
+                client = clients_db.get(client_id)
+                client_name = client.client_name if client else 'Unknown'
+                logger.info(f"AUTHORIZATION FOR: {client_name} | Client ID: {client_id[:8]}...")
+
             grant = authorization.get_consent_grant(end_user='default_user')
-            return authorization.create_authorization_response(grant=grant)
+            response = authorization.create_authorization_response(grant=grant)
+
+            # Log the response details for debugging
+            if hasattr(response, 'location'):
+                logger.info(f"AUTHORIZATION REDIRECT: {response.location}")
+            elif hasattr(response, 'headers') and 'Location' in response.headers:
+                logger.info(f"AUTHORIZATION REDIRECT: {response.headers['Location']}")
+            else:
+                logger.info(f"AUTHORIZATION RESPONSE: {response}")
+
+            return response
         except OAuth2Error as error:
+            logger.error(f"AUTHORIZATION ERROR: {error}")
             return jsonify(error.get_body()), error.status_code
     return jsonify({"error": "invalid_request"}), 400
 
 @app.route('/oauth/token', methods=['POST'])
 def issue_token():
-    return authorization.create_token_response()
+    logger.info(f"TOKEN REQUEST: Form: {dict(request.form)} | Headers: {dict(request.headers)}")
+    response = authorization.create_token_response()
+    logger.info(f"TOKEN RESPONSE: {response}")
+    return response
 
 @app.route('/register', methods=['POST'])
 def register_client():
@@ -232,8 +268,13 @@ def register_client():
         client_secret = secrets.token_hex(24)
 
         redirect_uris = data.get('redirect_uris', ['https://claude.ai/api/mcp/auth_callback'])
-        grant_types = data.get('grant_types', ['authorization_code'])
+        grant_types = data.get('grant_types', ['authorization_code', 'client_credentials'])
         response_types = data.get('response_types', ['code'])
+        client_name = data.get('client_name', 'Dynamic Toolbox MCP Client')
+
+        # Enhanced logging for client registration
+        user_agent = request.headers.get('User-Agent', 'Unknown')
+        logger.info(f"CLIENT REGISTRATION: {client_name} | User-Agent: {user_agent} | Client ID: {client_id[:8]}...")
 
         client = Client(
             client_id=client_id,
@@ -242,7 +283,7 @@ def register_client():
             grant_types=grant_types,
             response_types=response_types,
             scope=data.get('scope', ''),
-            client_name=data.get('client_name', 'Dynamic Toolbox MCP Client')
+            client_name=client_name
         )
         clients_db[client_id] = client
 
@@ -265,6 +306,7 @@ def register_client():
         return jsonify(response), 201
 
     except Exception as e:
+        logger.error(f"Client registration error: {e}")
         return jsonify({"error": "server_error", "error_description": str(e)}), 500
 
 @app.route('/token', methods=['POST'])
@@ -280,6 +322,17 @@ def handle_root_post():
 
     return proxy_to_mcp('')
 
+def get_client_info_from_token(token):
+    """Get client information from token"""
+    token_info = tokens_db.get(token)
+    if token_info:
+        return {
+            'client_name': token_info.get('client_name', 'Unknown'),
+            'client_id': token_info.get('client_id', 'Unknown')[:8] + '...',
+            'user_id': token_info.get('user_id', 'Unknown')
+        }
+    return None
+
 @app.route('/<path:path>', methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
 @app.route('/', defaults={'path': ''}, methods=['GET', 'PUT', 'DELETE', 'PATCH'])
 def proxy_to_mcp(path):
@@ -290,22 +343,27 @@ def proxy_to_mcp(path):
         path == 'token'):
         return jsonify({"error": "not_found"}), 404
 
-    # For now, skip authentication since Claude handles OAuth differently
-    # TODO: Enable when needed
-    # auth_header = request.headers.get('Authorization', '')
-    # if not auth_header.startswith('Bearer '):
-    #     return jsonify({"error": "unauthorized", "error_description": "Missing or invalid authorization header"}), 401
+    # Check if Claude is trying to authenticate (but allow bypass for now)
+    auth_header = request.headers.get('Authorization', '')
+    client_info = None
 
-    # token = auth_header[7:]
-    # if not verify_token(token):
-    #     return jsonify({"error": "unauthorized", "error_description": "Invalid or expired token"}), 401
+    if auth_header.startswith('Bearer '):
+        token = auth_header[7:]
+        if verify_token(token):
+            client_info = get_client_info_from_token(token)
+            logger.info(f"AUTHENTICATED MCP REQUEST: {client_info['client_name']} | Method: {request.method} | Path: /{path}")
+        else:
+            logger.warning(f"INVALID TOKEN: {request.remote_addr} | Path: /{path} | Token: {token[:8]}...")
+    else:
+        # Log unauthenticated requests but allow them through
+        logger.info(f"UNAUTHENTICATED MCP REQUEST: {request.remote_addr} | Method: {request.method} | Path: /{path} | User-Agent: {request.headers.get('User-Agent', 'Unknown')}")
 
     try:
         url = f"{MCP_SERVER_URL}/{path}" if path else MCP_SERVER_URL
         resp = requests.request(
             method=request.method,
             url=url,
-            headers={k: v for k, v in request.headers if k.lower() != 'host'},
+            headers={k: v for k, v in request.headers if k.lower() not in ['host', 'authorization']},
             data=request.get_data(),
             cookies=request.cookies,
             allow_redirects=False,
@@ -320,6 +378,7 @@ def proxy_to_mcp(path):
         return response
 
     except Exception as e:
+        logger.error(f"PROXY ERROR: {client_info['client_name'] if client_info else 'Unknown'} | Error: {str(e)}")
         return jsonify({"error": "server_error", "error_description": str(e)}), 500
 
 if __name__ == "__main__":

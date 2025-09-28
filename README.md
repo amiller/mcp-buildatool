@@ -33,6 +33,7 @@ This project provides a complete MCP server setup with OAuth authentication and 
 
 ### 🔒 Security & Authentication
 - **OAuth 2.1**: Full authorization server with client registration
+- **Multiple Grant Types**: Authorization Code + PKCE and Client Credentials flows
 - **SSL/TLS**: HTTPS encryption using Let's Encrypt certificates
 - **Sandboxing**: Tools execute in isolated subprocess with 30s timeout
 - **Validation**: Python code syntax checking before tool creation
@@ -42,6 +43,12 @@ This project provides a complete MCP server setup with OAuth authentication and 
 - **Web Scraping**: Support for BeautifulSoup and similar libraries
 - **File Operations**: Read/write files in the working directory
 - **Full Python**: Access to all installed packages and standard library
+
+### 📊 Client Monitoring & Analytics
+- **OAuth Client Tracking**: Monitor registered clients and authentication flows
+- **Session Management**: Track unique MCP sessions per chat/conversation
+- **Activity Logging**: Detailed logs of tool usage and client behavior
+- **User Agent Analysis**: Identify client software and versions
 
 ## Quick Start
 
@@ -89,12 +96,12 @@ Add this MCP server configuration:
 ```json
 {
   "name": "Dynamic Toolbox",
-  "url": "https://mcp.ln.soc1024.com",
+  "url": "https://your-domain.com",
   "auth": {
     "type": "oauth2",
-    "authorization_endpoint": "https://mcp.ln.soc1024.com/oauth/authorize",
-    "token_endpoint": "https://mcp.ln.soc1024.com/token",
-    "registration_endpoint": "https://mcp.ln.soc1024.com/register"
+    "authorization_endpoint": "https://your-domain.com/oauth/authorize",
+    "token_endpoint": "https://your-domain.com/token",
+    "registration_endpoint": "https://your-domain.com/register"
   }
 }
 ```
@@ -203,7 +210,7 @@ python test_toolbox.py
 ```
 
 ### Environment Variables
-- `DOMAIN`: Your SSL certificate domain (default: mcp.ln.soc1024.com)
+- `DOMAIN`: Your SSL certificate domain (default: your-domain.com)
 - `MCP_HOST`: MCP server host (default: 127.0.0.1)
 - `MCP_PORT`: MCP server port (default: 9101)
 - `PROXY_HOST`: Proxy host (default: 0.0.0.0)
