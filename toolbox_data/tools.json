@@ -1,0 +1,50 @@
+{
+  "add_numbers": {
+    "name": "add_numbers",
+    "description": "Add two numbers together",
+    "code": "\ndef main(x, y):\n    \"\"\"Add two numbers\"\"\"\n    return x + y\n",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "First number"
+        },
+        "y": {
+          "type": "number",
+          "description": "Second number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "created_at": "2025-09-28T13:14:27.467250",
+    "last_modified": "2025-09-28T13:14:27.467254"
+  },
+  "write_file": {
+    "name": "write_file",
+    "description": "Write content to a file",
+    "code": "\nimport os\n\ndef main(filename, content):\n    \"\"\"Write content to a file\"\"\"\n    with open(filename, 'w') as f:\n        f.write(content)\n    return f\"Wrote {len(content)} characters to {filename}\"\n",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string",
+          "description": "Name of file to write"
+        },
+        "content": {
+          "type": "string",
+          "description": "Content to write"
+        }
+      },
+      "required": [
+        "filename",
+        "content"
+      ]
+    },
+    "created_at": "2025-09-28T13:14:27.485192",
+    "last_modified": "2025-09-28T13:14:27.485197"
+  }
+}
